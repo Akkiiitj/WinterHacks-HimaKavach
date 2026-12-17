@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/types.ts","./src/vite-env.d.ts","./src/api/client.ts","./src/components/ProvenanceDrawer.tsx","./src/components/RiskMeters.tsx","./src/components/SimpleChain.tsx","./src/graph/EvidenceGraph.tsx","./src/pages/PostmortemPage.tsx","./src/pages/SimpleCheckPage.tsx","./src/utils/plainEnglish.ts"],"version":"5.9.3"}

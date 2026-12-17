@@ -1,0 +1,62 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  --bg-header-glow: #eef4fa;
+  --bg-page: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-graph-canvas: #f1f5f9;
+  --grid-dot: #cbd5e1;
+  --border-soft: #e2e8f0;
+  --border-subtle: #e2e8f0;
+  --pine-accent: #1d4d3e;
+  --brand-gold: #f4b41a;
+  --brand-gold-hover: #e0a000;
+  --brand-cream: #fff3cc;
+  --text-primary: #231f1a;
+  --text-secondary: #635c52;
+  --safe-bg: #ecf7f1;
+  --safe-ink: #1d6b48;
+  --warn-bg: #fff6e0;
+  --warn-ink: #9a5b00;
+  --risk-bg: #fdf0ee;
+  --risk-ink: #b42318;
+  --muted-bg: #f1ede6;
+  --muted-ink: #635c52;
+}
+
+body {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  color: var(--text-primary);
+  background-color: var(--bg-page);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.winter-card-shadow {
+  box-shadow: 0 4px 20px rgba(35, 31, 26, 0.05);
+}
+
+.react-flow__controls {
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 16px rgba(35, 31, 26, 0.06) !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: var(--bg-card) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text-primary) !important;
+  fill: var(--text-primary) !important;
+}
+
+.react-flow__controls-button:hover {
+  background: var(--brand-cream) !important;
+}
+
+.react-flow__controls-button svg {
+  fill: var(--text-primary) !important;
+}
