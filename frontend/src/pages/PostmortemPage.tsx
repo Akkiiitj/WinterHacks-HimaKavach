@@ -64,7 +64,7 @@ export function PostmortemPage({ cachedReport, onReportLoaded }: Props) {
     ];
   }, [report]);
 
-  const selectAndScroll = (edge: GraphEdgeData | null) => {
+  const selectAndScroll = (edge: GraphEdgeData | null | undefined) => {
     if (edge) setSelectedEdge(edge);
     explorerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
