@@ -303,7 +303,7 @@ export function SimpleCheckPage({
               onClick={() => navigate(`/postmortem/${encodeURIComponent(report.investigation_id)}`)}
               className="inline-flex items-center gap-2 rounded-full border border-[#e2e8f0] bg-[#FFFFFF] px-5 py-2.5 text-[14px] font-semibold text-[#1d4d3e] hover:border-[#cbd5e1] hover:bg-[#eef4fa] transition winter-card-shadow"
             >
-              View detailed technical report
+              View Evidence &amp; Transparency →
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
