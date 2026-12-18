@@ -35,6 +35,8 @@ DOMAIN_FRESH_AGE_DAYS = 14
 # Identity similarity thresholds (0.0 to 1.0)
 IDENTITY_HIGH_MATCH_THRESHOLD = 0.82
 IDENTITY_MODERATE_MATCH_THRESHOLD = 0.65
+IDENTITY_MIN_COMPOUND_LEN = 4
+IDENTITY_AMBIGUITY_MARGIN = 0.06
 
 # Indian charity/legal suffixes stripped ONLY in comparison form
 LEGAL_ENTITY_SUFFIXES: tuple[str, ...] = (
@@ -56,6 +58,66 @@ LEGAL_ENTITY_SUFFIXES: tuple[str, ...] = (
     "ngo",
     "registered",
     "regd",
+)
+
+# Ordered longest-first for bounded compound-word segmentation on unspaced strings
+COMPOUND_AFFIX_VOCAB: tuple[str, ...] = (
+    "organisation",
+    "organization",
+    "foundation",
+    "charitable",
+    "donations",
+    "donation",
+    "payments",
+    "payment",
+    "orphaned",
+    "official",
+    "campaign",
+    "sangathan",
+    "welfare",
+    "charity",
+    "support",
+    "helping",
+    "society",
+    "sansthan",
+    "sanstha",
+    "mission",
+    "relief",
+    "samiti",
+    "donate",
+    "trust",
+    "needy",
+    "india",
+    "seva",
+    "home",
+    "help",
+    "fund",
+    "care",
+    "for",
+    "the",
+    "and",
+    "ngo",
+    "upi",
+    "pay",
+    "of",
+)
+
+# Generic words that MUST NOT independently produce entity matches
+GENERIC_NON_DISTINCTIVE_WORDS: frozenset[str] = frozenset(COMPOUND_AFFIX_VOCAB) | frozenset(
+    {
+        "blanket",
+        "winter",
+        "drive",
+        "neighborhood",
+        "community",
+        "local",
+        "center",
+        "centre",
+        "registered",
+        "regd",
+        "group",
+        "team",
+    }
 )
 
 # Social & aggregator hosts excluded from candidate official org domains

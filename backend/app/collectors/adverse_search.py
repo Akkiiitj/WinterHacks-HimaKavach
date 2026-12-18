@@ -2,9 +2,15 @@ from datetime import datetime, timezone
 import re
 import time
 
+from app.config.risk_rules import GENERIC_NON_DISTINCTIVE_WORDS, IDENTITY_HIGH_MATCH_THRESHOLD
 from app.models.evidence import CollectorOutcome, EvidenceRecord, EvidenceStatus
 from app.models.investigation import ParsedUpiClaim
 from app.providers.tavily_provider import TavilyProvider
+from app.services.identity_matcher import (
+    normalize_text_with_trace,
+    score_candidate_match,
+    segment_compound_word,
+)
 
 ADVERSE_WORD_RE = re.compile(
     r"\b(fraud|fraudulent|scam|scammed|scammer|fake|fir|cybercrime|cheated|embezzlement|arrested|chargesheet)\b",
@@ -60,7 +66,16 @@ async def collect_adverse_search(claim: ParsedUpiClaim, tavily: TavilyProvider) 
 
     records: list[EvidenceRecord] = []
     pa_lower = claim.pa.lower()
-    pn_tokens = [t.lower() for t in re.sub(r"%(?![0-9A-Fa-f]{2})", " ", claim.pn or "").split() if len(t) > 2]
+    clean_pn = re.sub(r"%(?![0-9A-Fa-f]{2})", " ", claim.pn or "").strip()
+    pn_norm_tokens = normalize_text_with_trace(clean_pn, strip_suffixes=True).tokens if clean_pn else []
+    distinct_pn_tokens = [
+        t for t in pn_norm_tokens if len(t) >= 4 and t not in GENERIC_NON_DISTINCTIVE_WORDS
+    ]
+    is_single_concat = len(pn_norm_tokens) == 1 and len(pn_norm_tokens[0]) >= 6
+    if is_single_concat:
+        for seg in segment_compound_word(pn_norm_tokens[0]):
+            if len(seg) >= 4 and seg not in GENERIC_NON_DISTINCTIVE_WORDS and seg not in distinct_pn_tokens:
+                distinct_pn_tokens.append(seg)
 
     for idx, hit in enumerate(batch.hits):
         combined = f"{hit.title} {hit.snippet}"
@@ -70,9 +85,23 @@ async def collect_adverse_search(claim: ParsedUpiClaim, tavily: TavilyProvider) 
             continue
         if AWARENESS_CONTEXT_RE.search(combined):
             continue
-        matches_subject = pa_lower in text_lower or (
-            len(pn_tokens) >= 2 and sum(1 for t in pn_tokens if t in text_lower) >= 2
+        required_toks = 1 if is_single_concat else (min(2, len(distinct_pn_tokens)) if distinct_pn_tokens else 0)
+        tok_match = bool(
+            distinct_pn_tokens and sum(1 for t in distinct_pn_tokens if re.search(rf"\b{re.escape(t)}\b", text_lower)) >= required_toks
         )
+        title_tokens = [
+            t for t in normalize_text_with_trace(hit.title, strip_suffixes=True).tokens
+            if len(t) >= 4 and t not in GENERIC_NON_DISTINCTIVE_WORDS
+        ]
+        fuzzy_hit_match = bool(
+            clean_pn
+            and (distinct_pn_tokens or len(pn_norm_tokens) >= 1)
+            and (
+                score_candidate_match(clean_pn, hit.title).similarity >= IDENTITY_HIGH_MATCH_THRESHOLD
+                or any(score_candidate_match(t, clean_pn).similarity >= 0.80 for t in title_tokens)
+            )
+        )
+        matches_subject = pa_lower in text_lower or tok_match or fuzzy_hit_match
         if not matches_subject:
             continue
 

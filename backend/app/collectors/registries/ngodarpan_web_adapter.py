@@ -1,8 +1,13 @@
 from datetime import datetime, timezone
 import re
+from app.config.risk_rules import GENERIC_NON_DISTINCTIVE_WORDS, IDENTITY_HIGH_MATCH_THRESHOLD
 from app.models.evidence import EvidenceRecord, EvidenceStatus
 from app.providers.tavily_provider import SearchHit, TavilyProvider
-from app.services.identity_matcher import normalize_for_comparison
+from app.services.identity_matcher import (
+    normalize_for_comparison,
+    score_candidate_match,
+    segment_compound_word,
+)
 
 DARPAN_ID_RE = re.compile(r"\b([A-Z]{2}/\d{4}/\d{5,8})\b")
 TRUSTEE_HINT_RE = re.compile(
@@ -16,13 +21,35 @@ def _clean_search_name(name: str) -> str:
 
 
 def _darpan_hit_matches_org(org_name: str, hit_title: str, hit_snippet: str) -> bool:
-    org_tokens = [t for t in normalize_for_comparison(_clean_search_name(org_name)).split() if len(t) > 2]
+    cleaned = _clean_search_name(org_name)
+    org_tokens = [t for t in normalize_for_comparison(cleaned).split() if len(t) > 2]
     if not org_tokens:
         return False
-    combined_norm = normalize_for_comparison(f"{hit_title} {hit_snippet}", strip_suffixes=False)
+    combined_text = f"{hit_title} {hit_snippet}"
+    combined_norm = normalize_for_comparison(combined_text, strip_suffixes=False)
     combined_tokens = set(combined_norm.split())
     overlap = sum(1 for t in org_tokens if t in combined_tokens)
-    return overlap >= max(1, min(2, len(org_tokens)))
+    if overlap >= max(1, min(2, len(org_tokens))):
+        return True
+
+    # Support concatenated/misspelled org names (e.g., 'AadaranaHome', 'AARDANAPAYMENT')
+    if len(org_tokens) == 1 and len(org_tokens[0]) >= 6:
+        segs = [
+            s for s in segment_compound_word(org_tokens[0])
+            if len(s) >= 4 and s not in GENERIC_NON_DISTINCTIVE_WORDS
+        ]
+        if any(s in combined_tokens for s in segs):
+            return True
+
+    title_tokens = [
+        t for t in normalize_for_comparison(hit_title, strip_suffixes=True).split()
+        if len(t) >= 4 and t not in GENERIC_NON_DISTINCTIVE_WORDS
+    ]
+    for t in title_tokens:
+        threshold = 0.76 if len(t) >= 5 else IDENTITY_HIGH_MATCH_THRESHOLD
+        if score_candidate_match(t, cleaned).similarity >= threshold:
+            return True
+    return score_candidate_match(cleaned, hit_title).similarity >= IDENTITY_HIGH_MATCH_THRESHOLD
 
 
 def _extract_domain_root(candidate_domains: list[str] | None) -> str | None:

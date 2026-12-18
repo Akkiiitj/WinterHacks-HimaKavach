@@ -2,12 +2,16 @@ from datetime import datetime, timezone
 import re
 import networkx as nx
 
-from app.config.risk_rules import DOMAIN_ESTABLISHED_AGE_DAYS, DOMAIN_LOOKALIKE_AGE_DAYS
+from app.config.risk_rules import (
+    DOMAIN_ESTABLISHED_AGE_DAYS,
+    DOMAIN_LOOKALIKE_AGE_DAYS,
+    IDENTITY_MODERATE_MATCH_THRESHOLD,
+)
 from app.models.evidence import EvidenceRecord, EvidenceStatus
 from app.models.graph import EvidenceGraphPayload, GraphEdge, GraphNode
 from app.models.investigation import ParsedUpiClaim
 from app.services.discovery import DiscoveryResult
-from app.services.identity_matcher import match_names
+from app.services.identity_matcher import match_names, score_candidate_match
 
 
 def _slug(value: str) -> str:
@@ -422,16 +426,40 @@ def build_evidence_graph(
                 confidence=m_org.similarity,
             )
 
-    # Check coherence between QR pn and discovered site/Darpan titles
+    # Check coherence between QR pn and discovered site/Darpan/domain titles
     public_title_sim = 0.0
     if claim.pn:
-        for hit in discovery.all_hits[:5]:
+        for hit in discovery.all_hits[:10]:
             m_hit = match_names(claim.pn, hit.title)
             public_title_sim = max(public_title_sim, m_hit.similarity)
+        if is_domain_corroborated and discovery.candidate_domains:
+            dom_root = discovery.candidate_domains[0].split(".", 1)[0]
+            public_title_sim = max(public_title_sim, match_names(claim.pn, dom_root).similarity)
         for rec in darpan_recs:
             title = rec.metadata.get("title")
             if title:
                 public_title_sim = max(public_title_sim, match_names(claim.pn, title).similarity)
+
+    # Lexical/compound candidate lead from UPI local-part vs claimed org name
+    # Strictly 'inferred' candidate lead — NEVER promotes COLLECTS_VIA or lowers risk
+    vpa_local = claim.pa.split("@", 1)[0]
+    if claim.pn and len(vpa_local) >= 4:
+        cand_vpa = score_candidate_match(claim.pn, vpa_local)
+        if cand_vpa.similarity >= IDENTITY_MODERATE_MATCH_THRESHOLD:
+            add_edge(
+                vpa_id,
+                org_id,
+                relation="MATCHES_IDENTITY",
+                status="inferred",
+                collector="identity_matcher",
+                excerpt=(
+                    f"Lexical candidate lead ({cand_vpa.relationship_status}): VPA handle '{vpa_local}' "
+                    f"resembles '{claim.pn}' ({round(cand_vpa.similarity * 100)}%, tokens={cand_vpa.possible_tokens}); "
+                    "does NOT prove VPA ownership."
+                ),
+                match_method="+".join(cand_vpa.match_methods),
+                confidence=cand_vpa.similarity,
+            )
 
     # 8. PSP Bank-KYC node/edge (unavailable in V1)
     if psp_rec:

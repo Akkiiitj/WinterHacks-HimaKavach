@@ -4,12 +4,21 @@ import re
 from urllib.parse import urlparse
 from pydantic import BaseModel, Field
 
-from app.config.risk_rules import AGGREGATOR_AND_SOCIAL_HOSTS
+from app.config.risk_rules import (
+    AGGREGATOR_AND_SOCIAL_HOSTS,
+    GENERIC_NON_DISTINCTIVE_WORDS,
+    IDENTITY_HIGH_MATCH_THRESHOLD,
+)
 from app.config.settings import Settings
 from app.models.evidence import EvidenceStatus
 from app.models.investigation import ParsedUpiClaim
 from app.providers.bedrock_claude_provider import BedrockClaudeProvider
 from app.providers.tavily_provider import SearchHit, TavilyProvider
+from app.services.identity_matcher import (
+    normalize_text_with_trace,
+    score_candidate_match,
+    segment_compound_word,
+)
 
 
 class DiscoveryResult(BaseModel):
@@ -59,6 +68,15 @@ class DiscoveryService:
                     f'"{clean_pn}" trustee OR secretary OR coordinator OR winter',
                 ]
             )
+            # When QR 'pn' is an unspaced concatenated string (e.g., AARDANAPAYMENT or
+            # AADARANATHEHOMEFORORPHANEDNEEDYST), also add one unquoted segmented query.
+            if " " not in clean_pn and len(clean_pn) >= 8:
+                segs = [
+                    s for s in segment_compound_word(clean_pn)
+                    if len(s) >= 4 and s not in GENERIC_NON_DISTINCTIVE_WORDS
+                ]
+                if segs:
+                    initial_queries.append(f"{' '.join(segs[:3])} official website India")
 
         batches = await asyncio.gather(*(self.tavily.search(q, max_results=5) for q in initial_queries))
         queries_executed = list(initial_queries)
@@ -118,8 +136,17 @@ class DiscoveryService:
         domain_scores: dict[str, float] = {}
 
         clean_pn = re.sub(r"%(?![0-9A-Fa-f]{2})", " ", claim.pn or "").strip().lower()
-        pn_tokens = [t for t in re.findall(r"[a-z0-9]+", clean_pn) if len(t) > 2]
-        pn_joined = "".join(pn_tokens)
+        raw_pn_tokens = [t for t in re.findall(r"[a-z0-9]+", clean_pn) if len(t) > 2]
+        pn_tokens = list(raw_pn_tokens)
+        if len(raw_pn_tokens) == 1 and len(raw_pn_tokens[0]) >= 8:
+            segmented_pn = [
+                t for t in segment_compound_word(raw_pn_tokens[0])
+                if len(t) >= 4 and t not in GENERIC_NON_DISTINCTIVE_WORDS
+            ]
+            for st in segmented_pn:
+                if st not in pn_tokens:
+                    pn_tokens.append(st)
+        pn_joined = "".join(raw_pn_tokens)
         vpa_local = claim.pa.split("@", 1)[0].lower()
         official_query = f'"{re.sub(r"%(?![0-9A-Fa-f]{2})", " ", claim.pn).strip()}" official website India' if claim.pn else ""
 
@@ -138,11 +165,24 @@ class DiscoveryService:
             elif host:
                 host_root = host.split(".")[0]
                 tok_hits = sum(1 for t in pn_tokens if t in host_root) if pn_tokens else 0
-                required_tok_hits = min(2, len(pn_tokens)) if pn_tokens else 1
+                required_tok_hits = min(2, len(raw_pn_tokens)) if raw_pn_tokens else 1
+                fuzzy_host_sim = 0.0
+                if len(host_root) >= 5 and host_root not in GENERIC_NON_DISTINCTIVE_WORDS:
+                    if clean_pn:
+                        fuzzy_host_sim = max(
+                            fuzzy_host_sim,
+                            score_candidate_match(host_root, clean_pn).similarity,
+                        )
+                    if len(vpa_local) >= 5:
+                        fuzzy_host_sim = max(
+                            fuzzy_host_sim,
+                            score_candidate_match(host_root, vpa_local).similarity,
+                        )
                 matches_name_in_domain = bool(
                     (pn_joined and (pn_joined in host_root or host_root in pn_joined))
                     or (pn_tokens and tok_hits >= required_tok_hits)
                     or (len(vpa_local) >= 4 and vpa_local in host_root)
+                    or fuzzy_host_sim >= 0.75
                 )
                 # Only treat a search-discovered domain as a candidate org website if
                 # it actually relates to the org/VPA (or was explicitly supplied by user).

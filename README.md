@@ -24,7 +24,7 @@ WinterGuard takes a donation QR image or `upi://pay?...` link (plus optional cam
    - `adverse_search.py`: Whole-word adverse keyword search excluding anti-fraud/cyber-safety awareness interviews.
    - `registry_adapter.py`: Modular V1 active adapters (`ngodarpan_web_adapter.py`, `public_reg_extractor.py`, `manual_review.py`).
    - `psp_adapter.py`: Returns `unavailable` in V1.
-4. **Identity Resolution & Graph (`services/identity_matcher.py` + `services/graph_engine.py`)** — Normalises names, strips Indian legal suffixes, supports initial matching (`S K Iyer` ↔ `Suresh Kumar Iyer`) via RapidFuzz, enforces independent domain corroboration, and builds `nx.MultiDiGraph`.
+4. **Identity Resolution & Graph (`services/identity_matcher.py` + `services/graph_engine.py`)** — Multi-stage deterministic normalisation (Unicode NFKC, suffix/affix trace), bounded compound-word segmentation (`AARDANAPAYMENT` ↔ `Aaradana`, `AADARANATHEHOMEFORORPHANEDNEEDYST`), initials (`S K Iyer` ↔ `Suresh Kumar Iyer`), RapidFuzz + character similarity, ambiguity ranking, and `nx.MultiDiGraph` provenance (lexical matches remain `candidate` / `inferred` leads and never lower risk without independent evidence). See [docs/IDENTITY_MATCHING.md](docs/IDENTITY_MATCHING.md).
 5. **Dual-Axis Scoring & Hard Rules (`services/risk_engine.py` + `config/risk_rules.py`)**
    - Weights: Public Entity Linkage (`0.15`), PSP Bank-KYC (`0.10`, unavailable in V1 → max V1 Cov = `0.90`), Governance (`0.20`), Payment C   - Hard Rules: `HR-1` (Verified Domain VPA Contradiction → High Risk), `HR-2` (`Cov < 0.40` → Insufficient Evidence Gate), `HR-3` (Unlinked Personal VPA → Caution).
 onsistency (`0.20`), Web/Domain (`0.15`), Campaign Proof (`0.10`), Adverse Media (`0.10`).
