@@ -4,7 +4,7 @@ from app.models.evidence import EvidenceRecord, EvidenceStatus
 from app.providers.tavily_provider import SearchHit
 
 YEAR_RE = re.compile(r"\b(201\d|202[0-6])\b")
-DARPAN_ID_RE = re.compile(r"\b([A-Z]{2}/\d{4}/\d{5,8})\b")
+DARPAN_ID_RE = re.compile(r"(?:(?<![A-Za-z])|(?<=ID))([A-Z]{2}/\d{4}/\d{5,8})\b")
 TAX_RE = re.compile(r"\b(80\s?G|12\s?A[AB]?|FCRA)\b", re.IGNORECASE)
 COORDINATOR_RE = re.compile(
     r"(?:trustee|secretary|president|treasurer|founder|coordinator|organiser|organizer)\s*[:\-–]?\s*([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})"
@@ -18,8 +18,14 @@ def classify_source_independence(
     candidate_domains: list[str] | None = None,
 ) -> tuple[str, str, str]:
     """Deterministically classify public reference independence, specificity, and reliability."""
-    host = hit.domain.lower()
-    cand_set = {d.lower() for d in (candidate_domains or [])}
+    host = hit.domain.lower().strip()
+    if host.startswith("www."):
+        host = host[4:]
+    cand_set = {
+        (d.lower().strip()[4:] if d.lower().strip().startswith("www.") else d.lower().strip())
+        for d in (candidate_domains or [])
+        if d and d.strip()
+    }
     text = f"{hit.title} {hit.snippet}"
 
     if any(host == d or host.endswith(f".{d}") for d in cand_set):

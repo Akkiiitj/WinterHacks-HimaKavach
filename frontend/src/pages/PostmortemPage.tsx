@@ -18,6 +18,7 @@ const STATUS_BADGE: Record<string, string> = {
   not_found: "bg-[#f1ede6] text-[#635c52]",
   unavailable: "bg-[#f1ede6] text-[#635c52]",
   missing: "bg-[#f1ede6] text-[#635c52]",
+  not_applicable: "bg-[#f1ede6] text-[#635c52]",
   contradictory: "bg-[#fdf0ee] text-[#b42318]",
   manual_review: "bg-[#fff6e0] text-[#9a5b00]",
 };

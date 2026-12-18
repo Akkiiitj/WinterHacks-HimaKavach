@@ -17,7 +17,14 @@ ADVERSE_WORD_RE = re.compile(
     re.IGNORECASE,
 )
 AWARENESS_CONTEXT_RE = re.compile(
-    r"\b(digital\s+literacy|digital\s+independence|anti[\-\s]?fraud|cyber\s+safety|online\s+safety|safer\s+internet|awareness\s+program|empowering\s+older|share\s+their\s+expertise)\b",
+    r"\b("
+    r"digital\s+literacy|digital\s+independence|anti[\-\s]?fraud|cyber\s+safety|"
+    r"online\s+safety|safer\s+internet|awareness\s+program|empowering\s+older|"
+    r"share\s+their\s+expertise|"
+    r"safety\s+guide|scams?\s+targeting|have\s+you\s+ever\s+received|"
+    r"escaped\s+a\s+fraud|tips\s+for\s+spotting|how\s+to\s+(?:tell\s+if|avoid)|"
+    r"urge\s+warning|protect\s+yourself\s+from"
+    r")\b",
     re.IGNORECASE,
 )
 CREDIBLE_DOMAIN_HINTS = (
@@ -34,7 +41,7 @@ CREDIBLE_DOMAIN_HINTS = (
 )
 
 
-async def collect_adverse_search(claim: ParsedUpiClaim, tavily: TavilyProvider) -> CollectorOutcome:
+async def collect_adverse_search(claim: ParsedUpiClaim, tavily: TavilyProvider,excluded_domains: set[str] | list[str] | None = None) -> CollectorOutcome:
     """Search Tavily for credible adverse notices/complaints without conflating unverified chatter."""
     t0 = time.perf_counter()
     now = datetime.now(timezone.utc)
@@ -76,10 +83,15 @@ async def collect_adverse_search(claim: ParsedUpiClaim, tavily: TavilyProvider) 
         for seg in segment_compound_word(pn_norm_tokens[0]):
             if len(seg) >= 4 and seg not in GENERIC_NON_DISTINCTIVE_WORDS and seg not in distinct_pn_tokens:
                 distinct_pn_tokens.append(seg)
-
+    own_domains = {d.lower().removeprefix("www.") for d in (excluded_domains or ())}
     for idx, hit in enumerate(batch.hits):
         combined = f"{hit.title} {hit.snippet}"
         text_lower = combined.lower()
+        hit_domain = (hit.domain or "").lower().removeprefix("www.")
+        if own_domains and any(hit_domain == d or hit_domain.endswith(f".{d}") for d in own_domains):
+            continue
+        if clean_pn and re.search(rf"^{re.escape(clean_pn)}\s+on\s+(instagram|facebook|x|twitter|linkedin|youtube)\b", hit.title, re.IGNORECASE):
+            continue
         # Require whole-word adverse match (never match 'fir' inside 'first' or 'confirm')
         if not ADVERSE_WORD_RE.search(combined):
             continue

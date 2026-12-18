@@ -162,6 +162,20 @@ def evaluate_risk(
                 evidence_ids=gov_eids,
             )
         )
+    elif ctx.get("has_darpan_published_web"):
+        signals.append(
+            SignalAssessment(
+                signal_key="governance",
+                label="Governance & Registry",
+                weight=SIGNAL_WEIGHTS["governance"],
+                status=EvidenceStatus.OBSERVED,
+                risk_score=0.20 if ctx["has_tax_mentions"] else 0.30,
+                counts_toward_coverage=True,
+                included_in_risk_denominator=True,
+                reason="Published NGO Darpan ID found in third-party web records — not live portal verified.",
+                evidence_ids=gov_eids,
+            )
+        )
     elif ctx["people_count"] > 0 and ctx["has_multi_year_history"]:
         signals.append(
             SignalAssessment(
@@ -173,6 +187,21 @@ def evaluate_risk(
                 counts_toward_coverage=True,
                 included_in_risk_denominator=True,
                 reason="No Darpan listing found, but verifiable coordinator + multi-year grassroots history observed.",
+                evidence_ids=gov_eids,
+            )
+        )
+    elif ctx.get("has_darpan_self_published"):
+        manual_review_required = True
+        signals.append(
+            SignalAssessment(
+                signal_key="governance",
+                label="Governance & Registry",
+                weight=SIGNAL_WEIGHTS["governance"],
+                status=EvidenceStatus.MANUAL_REVIEW,
+                risk_score=0.55,
+                counts_toward_coverage=True,
+                included_in_risk_denominator=True,
+                reason="Self-published Darpan ID found on website only — not live portal verified or independently corroborated.",
                 evidence_ids=gov_eids,
             )
         )

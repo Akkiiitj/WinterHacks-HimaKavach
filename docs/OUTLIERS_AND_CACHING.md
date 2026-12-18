@@ -56,7 +56,7 @@ Reuses the configured storage backend (`SQLite` locally via `evidence_cache` tab
 | Cache Scope | TTL | Invalidation & Safety Rule |
 |---|---|---|
 | `domain_intel` (`domain:<host>`) | **24 hours** (`86400s`) | Only caches `observed` outcomes; if a live re-fetch after expiry returns `unavailable`, live `UNAVAILABLE` status is preserved while attaching `stale_cache_available=True`. |
-| `registry_darpan` (`darpan:<pn>:<domain>`) | **24 hours** (`86400s`) | Only caches settled lookups (`observed`, `not_found`, `manual_review`), never timeouts/errors. |
+| `registry_darpan` (`darpan_v2:<pn>:<domain>`) | **24 hours** (`86400s`) | Only caches settled lookups (`observed`, `not_found`, `manual_review`), never timeouts/errors or `not_applicable`. |
 | `tavily_discovery` (`discovery:<pa>:<pn>:<url>`) | **1 hour** (`3600s`) | Cache key includes `(pa, pn, supplied_campaign_url)`. |
 | `web_crosslink` (`crosslink:<domain>:<pa>`) | **1 hour** (`3600s`) | Keyed per `(domain, pa)` so testing a different VPA against the same site always cross-checks live/cleanly. |
 

@@ -265,7 +265,12 @@ function buildCard2WebsiteCheck(
       ? domainNode.attributes.domain_age_days
       : null;
   const tlsValid = Boolean(domainNode?.attributes?.tls_valid);
-  const govVerified = govSig?.status === "observed";
+  const govPortalVerified =
+    govSig?.status === "observed" &&
+    !govSig.reason.toLowerCase().includes("not live portal verified");
+  const govWebPublished =
+    govSig?.status === "observed" &&
+    govSig.reason.toLowerCase().includes("not live portal verified");
 
   if (!webSig || webSig.status === "missing") {
     return {
@@ -309,13 +314,18 @@ function buildCard2WebsiteCheck(
   }
 
   if (ageDays !== null && ageDays >= 180 && tlsValid) {
+    const govPhrase = govPortalVerified
+      ? " and an NGO Darpan index listing"
+      : govWebPublished
+        ? " and a web-published Darpan ID (not live portal verified)"
+        : "";
     return {
       stepNumber: 2,
       stepTitle: "Website Check",
       status: "green",
       mainValue: domainName || "Verified Website",
       shortLabel: `${formatShortAge(ageDays)}, safe`,
-      oneLineReason: `Website looks real and established (${formatDaysToPlainAge(ageDays)}) with a valid security lock${govVerified ? " and an NGO registry listing" : ""}.`,
+      oneLineReason: `Website looks real and established (${formatDaysToPlainAge(ageDays)}) with a valid security lock${govPhrase}.`,
       sourceUrl,
       edgeId: edge?.edge_id || null,
     };

@@ -165,39 +165,75 @@ def build_evidence_graph(
 
     # 4. Registry records & Darpan office bearers
     has_darpan_verified = False
+    has_darpan_published_web = False
+    has_darpan_self_published = False
     darpan_ids_found: list[str] = []
     people_found: dict[str, str] = {}  # name -> source_url/role
 
     for rec in darpan_recs:
         if rec.status == EvidenceStatus.OBSERVED:
-            has_darpan_verified = True
             d_ids = rec.metadata.get("darpan_ids") or []
-            darpan_ids_found.extend(d_ids)
-            reg_label = d_ids[0] if d_ids else "NGO Darpan Listing"
-            reg_id = f"reg:darpan_{_slug(reg_label)}"
-            add_node(
-                GraphNode(
-                    node_id=reg_id,
-                    type="registry_record",
-                    label=reg_label,
-                    category="verified",
-                    attributes={"registry": "darpan", **rec.metadata},
-                )
+            source_type = rec.metadata.get("source_type") or (
+                "ngodarpan_gov_in"
+                if "ngodarpan.gov.in" in (rec.source_url or "").lower()
+                else "published_darpan_id_web"
             )
+            source_indep = rec.metadata.get("source_independence") or (
+                "independent" if source_type == "ngodarpan_gov_in" else "unknown"
+            )
+
+            if source_type == "ngodarpan_gov_in":
+                has_darpan_verified = True
+                darpan_ids_found.extend(d_ids)
+                node_cat = "verified"
+                edge_status = "observed"
+                reg_label = d_ids[0] if d_ids else "NGO Darpan Listing"
+                match_method = "ngodarpan_gov_in"
+            elif source_indep == "self_published":
+                has_darpan_self_published = True
+                node_cat = "warning"
+                edge_status = "inferred"
+                reg_label = f"{d_ids[0]} (Self-Published)" if d_ids else "Published Darpan ID (Self-Published)"
+                match_method = "published_darpan_id_web:self_published"
+            else:
+                has_darpan_published_web = True
+                darpan_ids_found.extend(d_ids)
+                node_cat = "warning"
+                edge_status = "inferred"
+                reg_label = f"{d_ids[0]} (Web-Published)" if d_ids else "Published Darpan ID (Web)"
+                match_method = f"published_darpan_id_web:{source_indep}"
+
+            reg_id = f"reg:darpan_{_slug(d_ids[0] if d_ids else 'ngo_darpan_listing')}"
+            if reg_id not in nodes:
+                add_node(
+                    GraphNode(
+                        node_id=reg_id,
+                        type="registry_record",
+                        label=reg_label,
+                        category=node_cat,  # type: ignore[arg-type]
+                        attributes={"registry": "darpan", **rec.metadata},
+                    )
+                )
+            elif node_cat == "verified":
+                nodes[reg_id].category = "verified"
+                nodes[reg_id].label = reg_label
+
             add_edge(
                 org_id,
                 reg_id,
                 relation="REGISTERED_AS",
-                status="observed",
+                status=edge_status,
                 collector=rec.collector,
                 source_url=rec.source_url,
                 excerpt=rec.excerpt,
                 retrieved_at=rec.retrieved_at,
+                match_method=match_method,
                 confidence=rec.confidence,
                 evidence_ids=[rec.evidence_id],
             )
-            for person_name in rec.metadata.get("office_bearers") or []:
-                people_found[person_name] = rec.source_url or "ngodarpan.gov.in"
+            if source_type == "ngodarpan_gov_in" or source_indep != "self_published":
+                for person_name in rec.metadata.get("office_bearers") or []:
+                    people_found[person_name] = rec.source_url or "ngodarpan.gov.in"
         elif rec.status in {EvidenceStatus.NOT_FOUND, EvidenceStatus.UNAVAILABLE, EvidenceStatus.NOT_APPLICABLE}:
             reg_id = "reg:darpan_check"
             cat = (
@@ -530,6 +566,8 @@ def build_evidence_graph(
 
     context = {
         "has_darpan_verified": has_darpan_verified,
+        "has_darpan_published_web": has_darpan_published_web,
+        "has_darpan_self_published": has_darpan_self_published,
         "has_tax_mentions": bool(
             (crosslink_summary and crosslink_summary.metadata.get("tax_mentions"))
             or any(r.metadata.get("tax_mentions") for r in pubreg_recs)

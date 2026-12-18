@@ -24,6 +24,7 @@ const NODE_STYLES: Record<GraphNodeData["category"], { bg: string; border: strin
   high_risk: { bg: "#fdf0ee", border: "#b42318", text: "#231f1a" },
   unavailable: { bg: "#f1ede6", border: "#9b9183", text: "#635c52" },
   missing: { bg: "#f1ede6", border: "#9b9183", text: "#635c52" },
+  not_applicable: { bg: "#f1ede6", border: "#9b9183", text: "#635c52" },
 };
 
 const EDGE_COLORS: Record<GraphEdgeData["status"], string> = {
@@ -34,6 +35,7 @@ const EDGE_COLORS: Record<GraphEdgeData["status"], string> = {
   not_found: "#b8afa2",
   unavailable: "#b8afa2",
   missing: "#b8afa2",
+  not_applicable: "#b8afa2",
 };
 
 const COLUMN_BY_TYPE: Record<GraphNodeData["type"], number> = {

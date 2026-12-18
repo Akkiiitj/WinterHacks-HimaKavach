@@ -44,7 +44,11 @@ async def run_darpan_lookup(
         )
 
     return await fetch_darpan_web_records(
-        claim.pn, darpan_hits, tavily, candidate_domains=candidate_domains
+        claim.pn,
+        darpan_hits,
+        tavily,
+        candidate_domains=candidate_domains,
+        classification=classification,
     )
 
 

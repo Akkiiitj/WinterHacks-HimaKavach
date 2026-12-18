@@ -4,7 +4,8 @@ export type EvidenceStatus =
   | "unavailable"
   | "missing"
   | "contradictory"
-  | "manual_review";
+  | "manual_review"
+  | "not_applicable";
 
 export type RiskBand =
   | "lower_observed_risk"
@@ -49,7 +50,7 @@ export interface GraphNodeData {
     | "registry_record"
     | "adverse_event";
   label: string;
-  category: "claimed" | "verified" | "warning" | "high_risk" | "unavailable" | "missing";
+  category: "claimed" | "verified" | "warning" | "high_risk" | "unavailable" | "missing" | "not_applicable";
   attributes: Record<string, unknown>;
 }
 
@@ -65,7 +66,8 @@ export interface GraphEdgeData {
     | "unavailable"
     | "missing"
     | "contradictory"
-    | "manual_review";
+    | "manual_review"
+    | "not_applicable";
   collector: string;
   source_url: string | null;
   excerpt: string | null;

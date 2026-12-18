@@ -148,18 +148,45 @@ async def _timed_darpan(
     timeout: float,
 ) -> tuple[EvidenceStatus, list[EvidenceRecord], str | None, float]:
     t0 = time.perf_counter()
-    cache_key = f"darpan:{(claim.pn or '').lower().strip()}:{','.join(discovery.candidate_domains[:1])}"
-    if cache is not None and claim.pn and not (
+    is_not_applicable_informal = bool(
         classification
-        and classification.fundraiser_type in {"informal_community_group", "individual_fundraiser", "event_based_fundraiser"}
+        and classification.fundraiser_type
+        in {"informal_community_group", "individual_fundraiser", "event_based_fundraiser"}
         and not classification.claims_formal_registration
-    ):
+        and not discovery.darpan_hits
+    )
+    if is_not_applicable_informal:
+        return (
+            EvidenceStatus.NOT_APPLICABLE,
+            [
+                EvidenceRecord(
+                    evidence_id="ev_darpan_not_applicable",
+                    collector="ngodarpan_web_adapter",
+                    signal_key="governance",
+                    status=EvidenceStatus.NOT_APPLICABLE,
+                    excerpt=(
+                        f"NGO Darpan check is not applicable for '{classification.fundraiser_type}' "
+                        "without formal NGO registration claims."
+                    ),
+                    retrieved_at=datetime.now(timezone.utc),
+                    confidence=1.0,
+                )
+            ],
+            None,
+            0.0,
+        )
+
+    cache_key = f"darpan_v2:{(claim.pn or '').lower().strip()}:{','.join(discovery.candidate_domains[:1])}"
+    if cache is not None and claim.pn:
         entry, is_expired = cache.get(cache_key)
         if entry and not is_expired:
             recs = [EvidenceRecord.model_validate(r) for r in entry.payload.get("records", [])]
+            cached_prefix = f"[Cached {entry.original_retrieved_at.strftime('%Y-%m-%d %H:%M UTC')}]"
             for rec in recs:
                 rec.metadata["cached"] = True
                 rec.metadata["original_retrieved_at"] = entry.original_retrieved_at.isoformat()
+                if rec.excerpt and "[Cached" not in rec.excerpt:
+                    rec.excerpt = f"{cached_prefix} {rec.excerpt}"
             return EvidenceStatus(entry.status), recs, None, 1.0
 
     async with semaphore:
@@ -175,7 +202,11 @@ async def _timed_darpan(
                 timeout=timeout,
             )
             dur = (time.perf_counter() - t0) * 1000
-            if cache is not None and st in {EvidenceStatus.OBSERVED, EvidenceStatus.NOT_FOUND} and claim.pn:
+            if (
+                cache is not None
+                and st in {EvidenceStatus.OBSERVED, EvidenceStatus.NOT_FOUND, EvidenceStatus.MANUAL_REVIEW}
+                and claim.pn
+            ):
                 cache.set(
                     cache_key=cache_key,
                     evidence_type="registry_darpan",
@@ -249,7 +280,7 @@ async def run_all_collectors(
     )
     adverse_task = _run_bounded(
         "adverse_search",
-        collect_adverse_search(claim, tavily),
+        collect_adverse_search(claim, tavily, excluded_domains=discovery.candidate_domains),
         timeout=timeout,
         semaphore=semaphore,
     )

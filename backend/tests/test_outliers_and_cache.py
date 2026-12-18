@@ -421,3 +421,204 @@ async def test_web_crosslink_early_exit_skips_secondary_paths(monkeypatch):
     assert not any(
         url.endswith(p) for url in fetched_urls for p in ("/contact", "/about", "/winter-drive", "/support")
     )
+
+
+@pytest.mark.asyncio
+async def test_darpan_query2_published_id_web_provenance_and_strict_matching():
+    from app.collectors.registries.ngodarpan_web_adapter import fetch_darpan_web_records
+
+    queries_seen: list[str] = []
+
+    class FakeTavily:
+        async def search(self, query: str, max_results: int = 5) -> SearchResultBatch:
+            queries_seen.append(query)
+            if query.startswith("site:ngodarpan.gov.in"):
+                return SearchResultBatch(status=EvidenceStatus.NOT_FOUND, hits=[])
+            return SearchResultBatch(
+                status=EvidenceStatus.OBSERVED,
+                hits=[
+                    # 1. Self-published on NGO's own site with valid Darpan ID
+                    SearchHit(
+                        query=query,
+                        title="Legal Status - HelpAge India",
+                        url="https://www.helpageindia.org/legal-status",
+                        domain="helpageindia.org",
+                        snippet="HelpAge India is registered under NGO Darpan Unique ID DL/2009/0000187.",
+                        retrieved_at=_now(),
+                    ),
+                    # 2. Independent third-party directory with valid Darpan ID
+                    SearchHit(
+                        query=query,
+                        title="HelpAge India Profile - GuideStar India",
+                        url="https://guidestarindia.org/Summary.aspx?CCReg=123",
+                        domain="guidestarindia.org",
+                        snippet="HelpAge India Unique ID: DL/2009/0000187 (12A/80G verified).",
+                        retrieved_at=_now(),
+                    ),
+                    # 3. Matches org name but NO valid Darpan ID -> MUST be ignored in Query 2
+                    SearchHit(
+                        query=query,
+                        title="HelpAge India Annual Review",
+                        url="https://news.example/helpage",
+                        domain="news.example",
+                        snippet="HelpAge India discussed NGO Darpan policy updates.",
+                        retrieved_at=_now(),
+                    ),
+                    # 4. Has Darpan ID but wrong org -> MUST be ignored
+                    SearchHit(
+                        query=query,
+                        title="Other Charity Profile",
+                        url="https://otherdir.example/org",
+                        domain="otherdir.example",
+                        snippet="Other Charity Unique ID MH/2020/0999999 helping senior citizens in India.",
+                        retrieved_at=_now(),
+                    ),
+                ],
+            )
+
+    status, records, err = await fetch_darpan_web_records(
+        "HelpAge India",
+        [],
+        FakeTavily(),
+        candidate_domains=["helpageindia.org"],
+    )
+    assert err is None
+    assert status == EvidenceStatus.OBSERVED
+    assert len(queries_seen) == 2
+    assert queries_seen[0] == 'site:ngodarpan.gov.in "HelpAge India"'
+    assert queries_seen[1] == '"HelpAge India" "NGO Darpan" OR "Unique ID"'
+    assert len(records) == 2
+
+    self_rec = next(r for r in records if r.metadata["source_independence"] == "self_published")
+    indep_rec = next(r for r in records if r.metadata["source_independence"] == "independent")
+    assert self_rec.metadata["source_type"] == "published_darpan_id_web"
+    assert indep_rec.metadata["source_type"] == "published_darpan_id_web"
+    assert self_rec.metadata["darpan_ids"] == ["DL/2009/0000187"]
+    assert indep_rec.metadata["darpan_ids"] == ["DL/2009/0000187"]
+    assert "not live portal verified" in (self_rec.excerpt or "").lower()
+    assert "not live portal verified" in (indep_rec.excerpt or "").lower()
+    assert self_rec.confidence < indep_rec.confidence < 0.78
+
+
+@pytest.mark.asyncio
+async def test_darpan_concatenated_qr_pn_queries_clean_token_not_mashed_string():
+    from app.collectors.registries.ngodarpan_web_adapter import fetch_darpan_web_records
+
+    queries_seen: list[str] = []
+
+    class FakeTavily:
+        async def search(self, query: str, max_results: int = 5) -> SearchResultBatch:
+            queries_seen.append(query)
+            if query == 'site:ngodarpan.gov.in "aadarana"':
+                return SearchResultBatch(
+                    status=EvidenceStatus.OBSERVED,
+                    hits=[
+                        SearchHit(
+                            query=query,
+                            title="AADARANA — NGO Darpan",
+                            url="https://ngodarpan.gov.in/aadarana",
+                            domain="ngodarpan.gov.in",
+                            snippet="Unique ID AP/2019/0234567",
+                            retrieved_at=_now(),
+                        )
+                    ],
+                )
+            return SearchResultBatch(status=EvidenceStatus.NOT_FOUND, hits=[])
+
+    status, records, _ = await fetch_darpan_web_records(
+        "AADARANATHEHOMEFORORPHANEDNEEDYST",
+        [],
+        FakeTavily(),
+    )
+    assert status == EvidenceStatus.OBSERVED
+    assert queries_seen == ['site:ngodarpan.gov.in "aadarana"']
+    assert all("AADARANATHEHOMEFORORPHANEDNEEDYST" not in q for q in queries_seen)
+    assert records[0].metadata["source_type"] == "ngodarpan_gov_in"
+    assert records[0].metadata["source_independence"] == "independent"
+    assert records[0].metadata["darpan_ids"] == ["AP/2019/0234567"]
+
+
+@pytest.mark.asyncio
+async def test_darpan_informal_appeal_skips_tavily_and_cache_and_repeat_ngo_uses_v2_cache(tmp_path):
+    db_path = str(tmp_path / "darpan_cache.db")
+    settings = Settings(sqlite_db_path=db_path, tavily_api_key="test-key")
+    cache = CacheManager(settings)
+    discovery = DiscoveryResult(status=EvidenceStatus.NOT_FOUND, candidate_domains=["helpageindia.org"], all_hits=[], retrieved_at=_now())
+
+    class CountingTavily:
+        def __init__(self):
+            self.queries: list[str] = []
+
+        async def search(self, query: str, max_results: int = 5) -> SearchResultBatch:
+            self.queries.append(query)
+            if query.startswith("site:ngodarpan.gov.in"):
+                return SearchResultBatch(status=EvidenceStatus.NOT_FOUND, hits=[])
+            return SearchResultBatch(
+                status=EvidenceStatus.OBSERVED,
+                hits=[
+                    SearchHit(
+                        query=query,
+                        title="HelpAge India - GuideStar India",
+                        url="https://guidestarindia.org/helpage",
+                        domain="guidestarindia.org",
+                        snippet="HelpAge India Unique ID DL/2009/0000187",
+                        retrieved_at=_now(),
+                    )
+                ],
+            )
+
+    # 3. Informal appeal: 0 ms not_applicable, 0 Tavily calls, 0 cache writes
+    tavily_inf = CountingTavily()
+    claim_inf = _claim("rahul@okaxis", "Christmas Blanket Drive", tn="Student volunteers winter drive")
+    cls_inf = classify_fundraiser(claim_inf)
+    outcomes_inf, _ = await run_all_collectors(
+        claim_inf,
+        DiscoveryResult(status=EvidenceStatus.NOT_FOUND, candidate_domains=[], all_hits=[], retrieved_at=_now()),
+        settings,
+        tavily_inf,
+        PspAdapter(),
+        classification=cls_inf,
+        cache=cache,
+    )
+    reg_inf = next(o for o in outcomes_inf if o.collector == "registry_adapter")
+    assert reg_inf.status == EvidenceStatus.NOT_APPLICABLE
+    assert not any("darpan" in q.lower() or "unique id" in q.lower() for q in tavily_inf.queries)
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("SELECT cache_key FROM evidence_cache WHERE cache_key LIKE 'darpan%'").fetchall()
+    assert rows == []
+
+    # Seed legacy darpan: key to verify darpan_v2: bypasses stale v1 cache
+    cache.set(
+        cache_key="darpan:helpage india:helpageindia.org",
+        evidence_type="registry_darpan",
+        source="ngodarpan.gov.in",
+        original_retrieved_at=_now(),
+        status="not_found",
+        evidence_id="ev_darpan_old",
+        payload={"records": []},
+    )
+
+    # 4. Repeat run on HelpAge India: first run queries Tavily and writes darpan_v2; second run hits cache with [Cached ...]
+    tavily_ngo = CountingTavily()
+    claim_ngo = _claim("donate@helpageindia", "HelpAge India", mc="8398")
+    cls_ngo = classify_fundraiser(claim_ngo)
+
+    outcomes_1, records_1 = await run_all_collectors(
+        claim_ngo, discovery, settings, tavily_ngo, PspAdapter(), classification=cls_ngo, cache=cache
+    )
+    darpan_queries_1 = [q for q in tavily_ngo.queries if "darpan" in q.lower() or "unique id" in q.lower()]
+    assert len(darpan_queries_1) == 2
+    rec_1 = next(r for r in records_1 if r.collector == "ngodarpan_web_adapter")
+    assert rec_1.metadata["source_type"] == "published_darpan_id_web"
+    assert "[Cached" not in (rec_1.excerpt or "")
+
+    tavily_ngo.queries.clear()
+    outcomes_2, records_2 = await run_all_collectors(
+        claim_ngo, discovery, settings, tavily_ngo, PspAdapter(), classification=cls_ngo, cache=cache
+    )
+    darpan_queries_2 = [q for q in tavily_ngo.queries if "darpan" in q.lower() or "unique id" in q.lower()]
+    assert darpan_queries_2 == []
+    rec_2 = next(r for r in records_2 if r.collector == "ngodarpan_web_adapter")
+    assert rec_2.metadata["cached"] is True
+    assert "[Cached " in (rec_2.excerpt or "")
+    assert "UTC]" in (rec_2.excerpt or "")
