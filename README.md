@@ -138,4 +138,4 @@ The codebase switches from local mode (`SQLite` + deterministic explanation fall
 - `GET /api/v1/investigations/{id}` — Full persisted `InvestigationReport`
 - `GET /api/v1/investigations/{id}/graph` — React Flow nodes and edges
 - `GET /api/v1/investigations/{id}/evidence` — Evidence records with provenance
-- `GET /health` & `GET /ready` — Liveness and configuration readiness
+- `GET /health` & `GET /ready` — Liveness and configuration readiness!
