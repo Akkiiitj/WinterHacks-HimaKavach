@@ -1,0 +1,17 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - backend_data:/app/data
+    environment:
+      - SQLITE_DB_PATH=/app/data/winterguard.db
+    restart: unless-stopped
+
+volumes:
+  backend_data:

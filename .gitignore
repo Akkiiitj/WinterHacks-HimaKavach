@@ -9,3 +9,7 @@ backend/*.db
 frontend/node_modules/
 frontend/dist/
 .DS_Store
+infra/terraform.tfvars
+infra/*.tfstate
+infra/*.tfstate.backup
+infra/.terraform/

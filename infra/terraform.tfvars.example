@@ -1,0 +1,3 @@
+# Example template for secrets (safe to commit)
+tavily_api_key = ""
+region = "us-east-1"
