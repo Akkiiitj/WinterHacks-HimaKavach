@@ -101,6 +101,9 @@ async def collect_web_crosslink(
         )
 
     allowed_paths = [p for p in paths if robots_map.get(p, True)]
+    primary_paths = [p for p in allowed_paths if p in {"/", "/donate", "/give"}]
+    secondary_paths = [p for p in allowed_paths if p not in {"/", "/donate", "/give"}]
+
     pages_fetched = 0
     blocked_or_js_spa = False
     combined_vpas: list[str] = []
@@ -108,82 +111,99 @@ async def collect_web_crosslink(
     combined_tax: list[str] = []
     combined_people: list[str] = []
     records: list[EvidenceRecord] = []
-
-    page_results = await asyncio.gather(
-        *(
-            safe_fetch_html(
-                f"{base_url}{path}",
-                timeout=max(settings.collector_timeout_seconds, 7.0),
-                max_bytes=settings.max_fetch_bytes,
-            )
-            for path in allowed_paths
-        )
-    )
-
     candidate_qr_imgs: list[tuple[str, str]] = []  # (page_url, img_url)
 
-    for idx, (path, (code, html, err)) in enumerate(zip(allowed_paths, page_results)):
-        url = f"{base_url}{path}"
-        if code in {401, 403, 429, 503} or (err and "blocked" in err):
-            blocked_or_js_spa = True
-            continue
-        if not html:
-            continue
+    def _consume_pages(paths_batch: list[str], results_batch: list[tuple[int, str, str | None]], offset: int) -> None:
+        nonlocal pages_fetched, blocked_or_js_spa
+        for idx, (path, (code, html, err)) in enumerate(zip(paths_batch, results_batch), start=offset):
+            url = f"{base_url}{path}"
+            if code in {401, 403, 429, 503} or (err and "blocked" in err):
+                blocked_or_js_spa = True
+                continue
+            if not html:
+                continue
 
-        pages_fetched += 1
-        soup = BeautifulSoup(html, "html.parser")
-        visible_text = soup.get_text(" ", strip=True)
-        if len(visible_text) < 180 and "<script" in html.lower():
-            blocked_or_js_spa = True
+            pages_fetched += 1
+            soup = BeautifulSoup(html, "html.parser")
+            visible_text = soup.get_text(" ", strip=True)
+            if len(visible_text) < 180 and "<script" in html.lower():
+                blocked_or_js_spa = True
 
-        # Collect up to 3 QR-like image candidates on donate/home pages
-        if len(candidate_qr_imgs) < 3:
-            for img in soup.find_all("img", src=True):
-                src = str(img.get("src") or "").strip()
-                alt = str(img.get("alt") or "").lower()
-                src_l = src.lower()
-                if not src or src_l.startswith("data:") or src_l.endswith(".svg"):
-                    continue
-                if any(k in src_l or k in alt for k in ("qr", "upi", "scan", "pay", "donate")):
-                    abs_img = urljoin(url, src)
-                    if abs_img not in {u for _, u in candidate_qr_imgs}:
-                        candidate_qr_imgs.append((url, abs_img))
-                        if len(candidate_qr_imgs) >= 3:
-                            break
+            if len(candidate_qr_imgs) < 3:
+                for img in soup.find_all("img", src=True):
+                    src = str(img.get("src") or "").strip()
+                    alt = str(img.get("alt") or "").lower()
+                    src_l = src.lower()
+                    if not src or src_l.startswith("data:") or src_l.endswith(".svg"):
+                        continue
+                    if any(k in src_l or k in alt for k in ("qr", "upi", "scan", "pay", "donate")):
+                        abs_img = urljoin(url, src)
+                        if abs_img not in {u for _, u in candidate_qr_imgs}:
+                            candidate_qr_imgs.append((url, abs_img))
+                            if len(candidate_qr_imgs) >= 3:
+                                break
 
-        extracted = _extract_signals_from_text(visible_text)
-        for v in extracted["vpas"]:
-            if v not in combined_vpas:
-                combined_vpas.append(v)
-        for d in extracted["darpan_ids"]:
-            if d not in combined_darpan:
-                combined_darpan.append(d)
-        for t in extracted["tax_mentions"]:
-            if t not in combined_tax:
-                combined_tax.append(t)
-        for p in extracted["people"]:
-            if p not in combined_people:
-                combined_people.append(p)
+            extracted = _extract_signals_from_text(visible_text)
+            for v in extracted["vpas"]:
+                if v not in combined_vpas:
+                    combined_vpas.append(v)
+            for d in extracted["darpan_ids"]:
+                if d not in combined_darpan:
+                    combined_darpan.append(d)
+            for t in extracted["tax_mentions"]:
+                if t not in combined_tax:
+                    combined_tax.append(t)
+            for p in extracted["people"]:
+                if p not in combined_people:
+                    combined_people.append(p)
 
-        if extracted["vpas"] or extracted["darpan_ids"] or extracted["people"]:
-            records.append(
-                EvidenceRecord(
-                    evidence_id=f"ev_site_{idx}",
-                    collector="web_crosslink",
-                    signal_key="payment_consistency",
-                    status=EvidenceStatus.OBSERVED,
-                    source_url=url,
-                    excerpt=(
-                        f"Scanned {url}: VPAs={extracted['vpas'] or 'none'}, "
-                        f"Darpan={extracted['darpan_ids'] or 'none'}, "
-                        f"Tax={extracted['tax_mentions'] or 'none'}, "
-                        f"Named roles={extracted['people'] or 'none'}."
-                    ),
-                    retrieved_at=now,
-                    confidence=0.9,
-                    metadata={"url": url, **extracted},
+            if extracted["vpas"] or extracted["darpan_ids"] or extracted["people"]:
+                records.append(
+                    EvidenceRecord(
+                        evidence_id=f"ev_site_{idx}",
+                        collector="web_crosslink",
+                        signal_key="payment_consistency",
+                        status=EvidenceStatus.OBSERVED,
+                        source_url=url,
+                        excerpt=(
+                            f"Scanned {url}: VPAs={extracted['vpas'] or 'none'}, "
+                            f"Darpan={extracted['darpan_ids'] or 'none'}, "
+                            f"Tax={extracted['tax_mentions'] or 'none'}, "
+                            f"Named roles={extracted['people'] or 'none'}."
+                        ),
+                        retrieved_at=now,
+                        confidence=0.9,
+                        metadata={"url": url, **extracted},
+                    )
                 )
+
+    # Phase 1: fast core paths (/, /donate, /give)
+    if primary_paths:
+        res1 = await asyncio.gather(
+            *(
+                safe_fetch_html(
+                    f"{base_url}{path}",
+                    timeout=max(settings.collector_timeout_seconds, 7.0),
+                    max_bytes=settings.max_fetch_bytes,
+                )
+                for path in primary_paths
             )
+        )
+        _consume_pages(primary_paths, res1, offset=0)
+
+    # Phase 2: only fetch secondary paths if QR VPA wasn't already matched in Phase 1
+    if secondary_paths and claimed_vpa.lower() not in combined_vpas:
+        res2 = await asyncio.gather(
+            *(
+                safe_fetch_html(
+                    f"{base_url}{path}",
+                    timeout=max(settings.collector_timeout_seconds, 6.0),
+                    max_bytes=settings.max_fetch_bytes,
+                )
+                for path in secondary_paths
+            )
+        )
+        _consume_pages(secondary_paths, res2, offset=len(primary_paths))
 
     # Decode bounded QR-like <img> assets found on official pages (e.g., /donate QR images)
     if candidate_qr_imgs and claimed_vpa.lower() not in combined_vpas:

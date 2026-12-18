@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 
 class EvidenceStatus(str, Enum):
-    """Six-state epistemic status vocabulary for collectors and evidence records."""
+    """Seven-state epistemic status vocabulary for collectors and evidence records."""
 
     OBSERVED = "observed"
     NOT_FOUND = "not_found"
@@ -13,6 +13,7 @@ class EvidenceStatus(str, Enum):
     MISSING = "missing"
     CONTRADICTORY = "contradictory"
     MANUAL_REVIEW = "manual_review"
+    NOT_APPLICABLE = "not_applicable"
 
 
 class EvidenceRecord(BaseModel):

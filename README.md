@@ -8,7 +8,7 @@ WinterGuard takes a donation QR image or `upi://pay?...` link (plus optional cam
 
 ## Core Engineering Rules (Zero Hardcoding)
 - **Strict LLM barrier:** Python deterministic code extracts all domains, URLs, VPAs, IDs, and metadata. Amazon Bedrock may **only** optionally suggest follow-up search query strings (which must re-run through Tavily + Python extraction) and summarize verified graph edges citing `[edge_id]` tokens.
-- **Honest status vocabulary (`6 states`):** `observed`, `not_found`, `unavailable`, `missing`, `contradictory`, `manual_review`. Unavailable or missing sources are never treated as clean or as fraud.
+- **Honest status vocabulary (`7 states`):** `observed`, `not_found`, `unavailable`, `missing`, `contradictory`, `manual_review`, `not_applicable`. Unavailable or missing sources are never treated as clean or as fraud; irrelevant NGO checks for informal groups are marked `not_applicable` and excluded from the coverage denominator.
 - **Tavily-only search:**  No silent fallback scraping provider. If `TAVILY_API_KEY` is missing/down, discovery reports `unavailable`.
 - **`PspAdapter` V1 boundary:** No live NPCI/bank KYC API is integrated in V1 (`psp_adapter` explicitly returns `unavailable`; QR `pn` and user-entered screen text are never substituted as bank KYC).
 - **In-memory QR decode:** Uploaded QR screenshots are decoded in RAM and discarded immediately (no S3 storage).
@@ -17,18 +17,19 @@ WinterGuard takes a donation QR image or `upi://pay?...` link (plus optional cam
 
 ## 6-Stage Pipeline
 1. **QR & Claim Extraction (`services/qr_extractor.py`)** — Decodes QR image (`zxing-cpp` + OpenCV) or `upi://` URI (`pa`, `pn`, `mc`, `am`, `tn`).
-2. **Web Discovery (`services/discovery.py` + `providers/tavily_provider.py`)** — Runs Tavily queries, ranks candidate org domains by name/VPA affinity, and filters out unrelated directories/aggregators.
-3. **Bounded Concurrent Collectors (`services/collector_runner.py` + `collectors/`)**
-   - `domain_intel.py`: `python-whois` + IETF RDAP JSON fallback + TLS cert check + DNS (`MX`/`SPF`) + SSRF private-IP guard (`http_safety.py`).
-   - `web_crosslink.py`: Checks `robots.txt`, scans bounded pages (`/`, `/donate`, `/winter-drive`, `/contact`, `/about`) up to 2 MB, extracts text VPAs + decodes QR `<img>` assets, or falls back to `site:` search if blocked.
+2. **Web Discovery & Fundraiser Classification (`services/discovery.py` + `services/fundraiser_classifier.py` + `providers/tavily_provider.py`)** — Runs Tavily queries (including segmented queries for unspaced bank QR strings like `AADARANATHEHOMEFORORPHANEDNEEDYST`), caches results (`1h` TTL), ranks candidate domains, and deterministically classifies the campaign into 1 of 6 categories (`registered_ngo`, `informal_community_group`, `individual_fundraiser`, `event_based_fundraiser`, `emergency_fundraiser`, `unknown`) plus `claims_formal_registration`.
+3. **Bounded Concurrent Collectors & TTL Cache (`services/collector_runner.py` + `services/cache_manager.py` + `collectors/`)**
+   - `domain_intel.py`: `python-whois` + IETF RDAP JSON fallback + TLS cert check + DNS (`MX`/`SPF`) + SSRF private-IP guard (`http_safety.py`), cached (`24h` TTL).
+   - `web_crosslink.py`: Checks `robots.txt`, runs fast Phase 1 (`/`, `/donate`, `/give`) with early exit when the QR VPA is matched and only crawls secondary pages if needed, extracts text VPAs + decodes QR `<img>` assets (`1h` TTL cache), or falls back to `site:` search if blocked.
    - `adverse_search.py`: Whole-word adverse keyword search excluding anti-fraud/cyber-safety awareness interviews.
-   - `registry_adapter.py`: Modular V1 active adapters (`ngodarpan_web_adapter.py`, `public_reg_extractor.py`, `manual_review.py`).
+   - `registry_adapter.py`: Runs concurrently inside `asyncio.Semaphore(5)`; marks Darpan `not_applicable` (saving a search) for informal/individual groups unless formal registration (`80G`/`Darpan`) is claimed, and caches verified/not-found lookups (`24h` TTL). Includes `public_reg_extractor.py` with `classify_source_independence` (`self_published`, `associated`, `independent`, `unknown`).
    - `psp_adapter.py`: Returns `unavailable` in V1.
 4. **Identity Resolution & Graph (`services/identity_matcher.py` + `services/graph_engine.py`)** — Multi-stage deterministic normalisation (Unicode NFKC, suffix/affix trace), bounded compound-word segmentation (`AARDANAPAYMENT` ↔ `Aaradana`, `AADARANATHEHOMEFORORPHANEDNEEDYST`), initials (`S K Iyer` ↔ `Suresh Kumar Iyer`), RapidFuzz + character similarity, ambiguity ranking, and `nx.MultiDiGraph` provenance (lexical matches remain `candidate` / `inferred` leads and never lower risk without independent evidence). See [docs/IDENTITY_MATCHING.md](docs/IDENTITY_MATCHING.md).
 5. **Dual-Axis Scoring & Hard Rules (`services/risk_engine.py` + `config/risk_rules.py`)**
-   - Weights: Public Entity Linkage (`0.15`), PSP Bank-KYC (`0.10`, unavailable in V1 → max V1 Cov = `0.90`), Governance (`0.20`), Payment C   - Hard Rules: `HR-1` (Verified Domain VPA Contradiction → High Risk), `HR-2` (`Cov < 0.40` → Insufficient Evidence Gate), `HR-3` (Unlinked Personal VPA → Caution).
-onsistency (`0.20`), Web/Domain (`0.15`), Campaign Proof (`0.10`), Adverse Media (`0.10`).
-6. **Persistence & Grounded Explainer (`repositories/` + `services/explanation_service.py` + `explanation_validator.py`)** — Saves `InvestigationReport` to SQLite (local) or DynamoDB (AWS), invokes Bedrock Claude with Pydantic + semantic citation validation, and falls back deterministically if validation fails.
+   - Weights: Public Entity Linkage (`0.15`), PSP Bank-KYC (`0.10`, unavailable in V1 → max NGO Cov = `0.90`), Governance (`0.20`), Payment Consistency (`0.20`), Web/Domain (`0.15`), Campaign Proof (`0.10`), Adverse Media (`0.10`).
+   - Coverage excludes `not_applicable` signals (`Cov = assessed_weight / applicable_weight`) and requires independent non-self-published corroboration for full `campaign_proof` credit. See [docs/OUTLIERS_AND_CACHING.md](docs/OUTLIERS_AND_CACHING.md).
+   - Hard Rules: `HR-1` (Verified Domain VPA Contradiction → High Risk), `HR-2` (`Cov < 0.40` → Insufficient Evidence Gate), `HR-3` (Unlinked Personal VPA → Caution).
+6. **Persistence, Caching & Grounded Explainer (`repositories/` + `services/cache_manager.py` + `services/explanation_service.py` + `explanation_validator.py`)** — Saves `InvestigationReport` and `evidence_cache` to SQLite (local) or DynamoDB (AWS), invokes Bedrock Claude with Pydantic + semantic citation validation, and falls back deterministically if validation fails.
 
 ---
 
@@ -38,6 +39,9 @@ winterguard-upi/
 ├── .env.example
 ├── docker-compose.yml
 ├── README.md
+├── docs/
+│   ├── IDENTITY_MATCHING.md
+│   └── OUTLIERS_AND_CACHING.md
 ├── backend/
 │   ├── Dockerfile
 │   ├── requirements.txt
@@ -49,8 +53,8 @@ winterguard-upi/
 │   │   ├── providers/ (tavily_provider.py, bedrock_claude_provider.py)
 │   │   ├── collectors/ (http_safety.py, domain_intel.py, web_crosslink.py, adverse_search.py, psp_adapter.py, registry_adapter.py, registries/)
 │   │   ├── repositories/ (base.py, sqlite_repository.py, dynamodb_repository.py)
-│   │   └── services/ (qr_extractor.py, discovery.py, collector_runner.py, identity_matcher.py, graph_engine.py, risk_engine.py, explanation_service.py, explanation_validator.py, investigation_service.py)
-│   └── tests/test_pipeline_scenarios.py
+│   │   └── services/ (qr_extractor.py, discovery.py, fundraiser_classifier.py, collector_runner.py, cache_manager.py, identity_matcher.py, graph_engine.py, risk_engine.py, explanation_service.py, explanation_validator.py, investigation_service.py)
+│   └── tests/ (test_identity_matcher.py, test_outliers_and_cache.py, test_pipeline_scenarios.py)
 └── frontend/
     ├── Dockerfile
     ├── package.json
@@ -86,7 +90,7 @@ Open `http://localhost:5173`.
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
-*(Current status: 17/17 tests passing; frontend `npm run build` passing.)*
+*(Current status: 41/41 tests passing across `test_identity_matcher.py`, `test_outliers_and_cache.py`, and `test_pipeline_scenarios.py`; frontend `npm run build` passing.)*
 
 ---
 

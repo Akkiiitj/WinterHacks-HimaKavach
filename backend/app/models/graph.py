@@ -13,7 +13,7 @@ NodeType = Literal[
     "adverse_event",
 ]
 
-NodeCategory = Literal["claimed", "verified", "warning", "high_risk", "unavailable", "missing"]
+NodeCategory = Literal["claimed", "verified", "warning", "high_risk", "unavailable", "missing", "not_applicable"]
 
 EdgeRelation = Literal[
     "CLAIMS_ORG",
@@ -37,6 +37,7 @@ EdgeStatus = Literal[
     "missing",
     "contradictory",
     "manual_review",
+    "not_applicable",
 ]
 
 

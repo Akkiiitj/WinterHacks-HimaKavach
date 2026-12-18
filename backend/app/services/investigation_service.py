@@ -10,9 +10,11 @@ from app.models.investigation import InvestigationReport, ParsedUpiClaim
 from app.providers.bedrock_claude_provider import BedrockClaudeProvider
 from app.providers.tavily_provider import TavilyProvider
 from app.repositories.base import InvestigationRepository
+from app.services.cache_manager import CacheManager
 from app.services.collector_runner import run_all_collectors
 from app.services.discovery import DiscoveryService
 from app.services.explanation_service import generate_validated_explanation
+from app.services.fundraiser_classifier import classify_fundraiser
 from app.services.graph_engine import build_evidence_graph
 from app.services.qr_extractor import decode_qr_bytes, parse_upi_uri
 from app.services.risk_engine import evaluate_risk
@@ -58,17 +60,25 @@ async def run_investigation(
     tavily = tavily_provider or TavilyProvider(settings)
     bedrock = bedrock_provider or BedrockClaudeProvider(settings)
     psp = psp_adapter or PspAdapter()
+    cache = CacheManager(settings)
 
-    # Stage 2: Web Discovery (Tavily only)
-    discovery = await DiscoveryService(settings=settings, tavily=tavily, bedrock=bedrock).discover(claim)
+    # Stage 2: Web Discovery (Tavily only + 1h cache)
+    discovery = await DiscoveryService(
+        settings=settings, tavily=tavily, bedrock=bedrock, cache=cache
+    ).discover(claim)
 
-    # Stage 3: Bounded Concurrent Collectors
+    # Classify fundraiser structure before selecting applicable collectors
+    classification = classify_fundraiser(claim=claim, discovery_hits=discovery.all_hits)
+
+    # Stage 3: Bounded Concurrent Collectors (max 5 via Semaphore, Darpan in parallel)
     outcomes, records = await run_all_collectors(
         claim=claim,
         discovery=discovery,
         settings=settings,
         tavily=tavily,
         psp_adapter=psp,
+        classification=classification,
+        cache=cache,
     )
 
     # Stage 4: Identity Resolution & Provenance Graph
@@ -79,8 +89,13 @@ async def run_investigation(
         records=records,
     )
 
-    # Stage 5: Deterministic Risk & Coverage Engine
-    risk = evaluate_risk(claim=claim, records=records, ctx=graph_out.context)
+    # Stage 5: Deterministic Risk & Applicable-Weight Coverage Engine
+    risk = evaluate_risk(
+        claim=claim,
+        records=records,
+        ctx=graph_out.context,
+        classification=classification,
+    )
 
     # Stage 6: Validated Grounded Explanation & Persistence
     explanation = generate_validated_explanation(
@@ -99,6 +114,7 @@ async def run_investigation(
         schema_version=settings.schema_version,
         rules_version=RISK_RULES_VERSION,
         claim=claim,
+        fundraiser_classification=classification,
         collector_outcomes=outcomes,
         evidence_records=records,
         graph=graph_out.payload,
@@ -106,6 +122,7 @@ async def run_investigation(
         explanation=explanation,
         metadata={
             "discovery_status": discovery.status.value,
+            "fundraiser_type": classification.fundraiser_type,
             "queries_executed": discovery.queries_executed,
             "candidate_domains": discovery.candidate_domains,
             "social_urls": discovery.social_urls,

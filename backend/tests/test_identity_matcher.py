@@ -204,3 +204,9 @@ async def test_integration_single_token_and_concatenated_across_collectors():
 
     adv_out = await collect_adverse_search(claim, tavily)
     assert adv_out.records[0].evidence_id != "ev_adverse_clean"
+
+
+def test_long_bank_truncated_concatenated_pn_segments_without_extra_vocab():
+    segs = segment_compound_word("AADARANATHEHOMEFORORPHANEDNEEDYST")
+    assert segs == ["aadarana", "the", "home", "for", "orphaned", "needy", "st"]
+    assert segment_compound_word("hopefully") == ["hopefully"]

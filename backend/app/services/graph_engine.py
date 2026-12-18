@@ -198,14 +198,19 @@ def build_evidence_graph(
             )
             for person_name in rec.metadata.get("office_bearers") or []:
                 people_found[person_name] = rec.source_url or "ngodarpan.gov.in"
-        elif rec.status in {EvidenceStatus.NOT_FOUND, EvidenceStatus.UNAVAILABLE}:
+        elif rec.status in {EvidenceStatus.NOT_FOUND, EvidenceStatus.UNAVAILABLE, EvidenceStatus.NOT_APPLICABLE}:
             reg_id = "reg:darpan_check"
+            cat = (
+                "unavailable"
+                if rec.status == EvidenceStatus.UNAVAILABLE
+                else ("not_applicable" if rec.status == EvidenceStatus.NOT_APPLICABLE else "missing")
+            )
             add_node(
                 GraphNode(
                     node_id=reg_id,
                     type="registry_record",
-                    label="NGO Darpan Check",
-                    category="unavailable" if rec.status == EvidenceStatus.UNAVAILABLE else "missing",
+                    label="NGO Darpan (Not Applicable)" if rec.status == EvidenceStatus.NOT_APPLICABLE else "NGO Darpan Check",
+                    category=cat,
                     attributes={"status": rec.status.value},
                 )
             )
@@ -544,6 +549,7 @@ def build_evidence_graph(
         "discovery_status": discovery.status,
         "has_multi_year_history": bool(campaign_rec and campaign_rec.metadata.get("has_multi_year_history")),
         "hit_count": campaign_rec.metadata.get("hit_count", 0) if campaign_rec else 0,
+        "independent_domain_count": campaign_rec.metadata.get("independent_domain_count", 1) if campaign_rec else 0,
     }
     return GraphBuildOutput(
         graph=g,

@@ -8,6 +8,24 @@ from app.models.graph import EvidenceGraphPayload
 
 RiskBand = Literal["lower_observed_risk", "caution", "high_risk", "insufficient_evidence"]
 CoverageBand = Literal["insufficient_evidence", "moderate_coverage", "high_coverage"]
+FundraiserType = Literal[
+    "registered_ngo",
+    "informal_community_group",
+    "individual_fundraiser",
+    "event_based_fundraiser",
+    "emergency_fundraiser",
+    "unknown",
+]
+
+
+class FundraiserClassification(BaseModel):
+    """Deterministic classification governing check applicability without affecting risk directly."""
+
+    fundraiser_type: FundraiserType = "unknown"
+    classification_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    claims_formal_registration: bool = False
+    supporting_evidence_ids: list[str] = Field(default_factory=list)
+    explanation: str = ""
 
 
 class ParsedUpiClaim(BaseModel):
@@ -84,6 +102,7 @@ class InvestigationReport(BaseModel):
     schema_version: str
     rules_version: str
     claim: ParsedUpiClaim
+    fundraiser_classification: FundraiserClassification | None = None
     collector_outcomes: list[CollectorOutcome] = Field(default_factory=list)
     evidence_records: list[EvidenceRecord] = Field(default_factory=list)
     graph: EvidenceGraphPayload

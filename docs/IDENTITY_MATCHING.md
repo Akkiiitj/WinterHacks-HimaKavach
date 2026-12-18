@@ -28,7 +28,7 @@ Raw Text
 
 ### Stage 2: Concatenated & Compound-Word Analysis
 - **Boundary Affix Peeling:** Deterministically peels known prefix/suffix tokens (`payment`, `donate`, `donation`, `support`, `foundation`, `trust`, `relief`, `home`, `charity`, etc.) from concatenated strings (`AARDANAPAYMENT` -> `["aardana", "payment"]`, `SUPPORTAARADANA` -> `["support", "aaradana"]`).
-- **Bounded DP Segmentation:** Uses a deterministic bounded dynamic-programming splitter over known affixes + candidate entity tokens (capped at length 64).
+- **Bounded DP Segmentation:** Uses a deterministic bounded dynamic-programming splitter over known affixes + candidate entity tokens (capped at length 64), including multi-affix chains (`>= 10` chars across `>= 2` vocabulary words) with a leading proper-noun prefix and up to 3-char bank-truncated tails (`AADARANATHEHOMEFORORPHANEDNEEDYST` -> `["aadarana", "the", "home", "for", "orphaned", "needy", "st"]`).
 - **Sliding-Window Prefix/Substring Extraction:** Scans longer unspaced strings (`AADARANATHEHOMEFORORPHANEDNEEDYST`) using bounded character windows around distinctive candidate tokens ($\ge 4$ characters).
 
 ### Stage 3: Fuzzy Matching Strategies & Thresholds

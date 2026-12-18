@@ -14,6 +14,7 @@ from app.models.evidence import EvidenceStatus
 from app.models.investigation import ParsedUpiClaim
 from app.providers.bedrock_claude_provider import BedrockClaudeProvider
 from app.providers.tavily_provider import SearchHit, TavilyProvider
+from app.services.cache_manager import CacheManager
 from app.services.identity_matcher import (
     normalize_text_with_trace,
     score_candidate_match,
@@ -52,13 +53,25 @@ def _is_social_or_aggregator(host: str) -> bool:
 class DiscoveryService:
     """Tavily-only Stage 2 web discovery with deterministic Python extraction."""
 
-    def __init__(self, settings: Settings, tavily: TavilyProvider, bedrock: BedrockClaudeProvider | None = None):
+    def __init__(
+        self,
+        settings: Settings,
+        tavily: TavilyProvider,
+        bedrock: BedrockClaudeProvider | None = None,
+        cache: CacheManager | None = None,
+    ):
         self.settings = settings
         self.tavily = tavily
         self.bedrock = bedrock
+        self.cache = cache
 
     async def discover(self, claim: ParsedUpiClaim) -> DiscoveryResult:
         now = datetime.now(timezone.utc)
+        cache_key = f"discovery:{claim.pa.lower()}:{(claim.pn or '').lower()}:{(claim.supplied_campaign_url or '').lower()}"
+        if self.cache is not None and (self.settings.tavily_api_key or "").strip():
+            entry, is_expired = self.cache.get(cache_key)
+            if entry and not is_expired:
+                return DiscoveryResult.model_validate(entry.payload)
         initial_queries: list[str] = [f'"{claim.pa}"']
         if claim.pn:
             clean_pn = re.sub(r"%(?![0-9A-Fa-f]{2})", " ", claim.pn).strip()
@@ -69,14 +82,19 @@ class DiscoveryService:
                 ]
             )
             # When QR 'pn' is an unspaced concatenated string (e.g., AARDANAPAYMENT or
-            # AADARANATHEHOMEFORORPHANEDNEEDYST), also add one unquoted segmented query.
+            # AADARANATHEHOMEFORORPHANEDNEEDYST), also add an unquoted segmented query.
             if " " not in clean_pn and len(clean_pn) >= 8:
-                segs = [
-                    s for s in segment_compound_word(clean_pn)
-                    if len(s) >= 4 and s not in GENERIC_NON_DISTINCTIVE_WORDS
-                ]
-                if segs:
-                    initial_queries.append(f"{' '.join(segs[:3])} official website India")
+                all_segs = segment_compound_word(clean_pn)
+                meaningful_segs = [s for s in all_segs if len(s) >= 4]
+                if len(meaningful_segs) >= 2:
+                    initial_queries.append(f"{' '.join(meaningful_segs[:4])} official website India")
+                else:
+                    segs = [
+                        s for s in all_segs
+                        if len(s) >= 4 and s not in GENERIC_NON_DISTINCTIVE_WORDS
+                    ]
+                    if segs:
+                        initial_queries.append(f"{' '.join(segs[:3])} official website India")
 
         batches = await asyncio.gather(*(self.tavily.search(q, max_results=5) for q in initial_queries))
         queries_executed = list(initial_queries)
@@ -210,7 +228,7 @@ class DiscoveryService:
             candidate_domains.sort(key=lambda d: domain_scores.get(d, 0.0), reverse=True)
 
         status = EvidenceStatus.OBSERVED if (all_hits or candidate_domains) else EvidenceStatus.NOT_FOUND
-        return DiscoveryResult(
+        result = DiscoveryResult(
             status=status,
             queries_executed=queries_executed,
             candidate_domains=candidate_domains[:4],
@@ -220,3 +238,14 @@ class DiscoveryService:
             all_hits=all_hits,
             retrieved_at=now,
         )
+        if self.cache is not None and status == EvidenceStatus.OBSERVED:
+            self.cache.set(
+                cache_key=cache_key,
+                evidence_type="tavily_discovery",
+                source="tavily",
+                original_retrieved_at=now,
+                status=status.value,
+                evidence_id="ev_discovery_cache",
+                payload=result.model_dump(mode="json"),
+            )
+        return result

@@ -13,6 +13,7 @@ from app.config.risk_rules import (
 from app.models.evidence import EvidenceRecord, EvidenceStatus
 from app.models.investigation import (
     CoverageBand,
+    FundraiserClassification,
     ParsedUpiClaim,
     RiskAssessment,
     RiskBand,
@@ -50,10 +51,16 @@ def evaluate_risk(
     claim: ParsedUpiClaim,
     records: list[EvidenceRecord],
     ctx: dict,
+    classification: FundraiserClassification | None = None,
 ) -> RiskAssessment:
     """Compute deterministic Risk (R), Coverage (Cov), and hard-rule overrides."""
     signals: list[SignalAssessment] = []
     manual_review_required = False
+    is_informal_non_ngo = bool(
+        classification is not None
+        and classification.fundraiser_type in {"informal_community_group", "individual_fundraiser", "event_based_fundraiser"}
+        and not classification.claims_formal_registration
+    )
 
     # 1. Public Entity Linkage (0.15) — active in V1
     pub_eids = _eids_for(records, "public_entity_linkage")
@@ -124,6 +131,9 @@ def evaluate_risk(
     darpan_unavail = any(
         r.collector == "ngodarpan_web_adapter" and r.status == EvidenceStatus.UNAVAILABLE for r in records
     )
+    darpan_not_app = any(
+        r.collector == "ngodarpan_web_adapter" and r.status == EvidenceStatus.NOT_APPLICABLE for r in records
+    )
     if ctx["has_darpan_verified"] and ctx["has_tax_mentions"]:
         signals.append(
             SignalAssessment(
@@ -163,6 +173,17 @@ def evaluate_risk(
                 counts_toward_coverage=True,
                 included_in_risk_denominator=True,
                 reason="No Darpan listing found, but verifiable coordinator + multi-year grassroots history observed.",
+                evidence_ids=gov_eids,
+            )
+        )
+    elif is_informal_non_ngo or darpan_not_app:
+        signals.append(
+            SignalAssessment(
+                signal_key="governance",
+                label="Governance & Registry",
+                weight=SIGNAL_WEIGHTS["governance"],
+                status=EvidenceStatus.NOT_APPLICABLE,
+                reason="NGO registration check is not applicable for informal/individual fundraiser without formal NGO claims.",
                 evidence_ids=gov_eids,
             )
         )
@@ -296,16 +317,28 @@ def evaluate_risk(
     dom_eids = _eids_for(records, "web_domain")
     dom_rec = next((r for r in records if r.collector == "domain_intel"), None)
     if not dom_rec or dom_rec.status == EvidenceStatus.MISSING:
-        signals.append(
-            SignalAssessment(
-                signal_key="web_domain",
-                label="Web & Domain",
-                weight=SIGNAL_WEIGHTS["web_domain"],
-                status=EvidenceStatus.MISSING,
-                reason="Organisation has no website; domain checks skipped without risk penalty.",
-                evidence_ids=dom_eids,
+        if is_informal_non_ngo:
+            signals.append(
+                SignalAssessment(
+                    signal_key="web_domain",
+                    label="Web & Domain",
+                    weight=SIGNAL_WEIGHTS["web_domain"],
+                    status=EvidenceStatus.NOT_APPLICABLE,
+                    reason="Optional website absent for informal/individual fundraiser (excluded from coverage denominator).",
+                    evidence_ids=dom_eids,
+                )
             )
-        )
+        else:
+            signals.append(
+                SignalAssessment(
+                    signal_key="web_domain",
+                    label="Web & Domain",
+                    weight=SIGNAL_WEIGHTS["web_domain"],
+                    status=EvidenceStatus.MISSING,
+                    reason="Organisation has no website; domain checks skipped without risk penalty.",
+                    evidence_ids=dom_eids,
+                )
+            )
     elif dom_rec.status == EvidenceStatus.UNAVAILABLE:
         signals.append(
             SignalAssessment(
@@ -360,7 +393,7 @@ def evaluate_risk(
                 evidence_ids=camp_eids,
             )
         )
-    elif ctx["has_multi_year_history"] and ctx["hit_count"] >= 2:
+    elif ctx["has_multi_year_history"] and ctx["hit_count"] >= 2 and ctx.get("independent_domain_count", 1) >= 1:
         signals.append(
             SignalAssessment(
                 signal_key="campaign_proof",
@@ -370,7 +403,7 @@ def evaluate_risk(
                 risk_score=0.15,
                 counts_toward_coverage=True,
                 included_in_risk_denominator=True,
-                reason="Multi-year public activity and campaign references observed.",
+                reason="Multi-year public activity and independent campaign references observed.",
                 evidence_ids=camp_eids,
             )
         )
@@ -384,7 +417,7 @@ def evaluate_risk(
                 risk_score=0.45,
                 counts_toward_coverage=True,
                 included_in_risk_denominator=True,
-                reason="Basic online mentions found, without multi-year financial/impact history.",
+                reason="Self-published or limited online mentions found without independent multi-year corroboration.",
                 evidence_ids=camp_eids,
             )
         )
@@ -461,8 +494,10 @@ def evaluate_risk(
             )
         )
 
-    # Aggregate Coverage & Weighted Risk
-    cov = round(sum(s.weight for s in signals if s.counts_toward_coverage), 4)
+    # Aggregate Coverage (excluding not_applicable checks from denominator) & Weighted Risk
+    applicable_weight = sum(s.weight for s in signals if s.status != EvidenceStatus.NOT_APPLICABLE)
+    assessed_weight = sum(s.weight for s in signals if s.counts_toward_coverage)
+    cov = round(assessed_weight / applicable_weight, 4) if applicable_weight > 0 else 0.0
     denom = sum(s.weight for s in signals if s.included_in_risk_denominator and s.risk_score is not None)
     risk_score = (
         round(

@@ -199,9 +199,12 @@ def segment_compound_word(word: str, extra_vocab: list[str] | None = None) -> li
             dp[i + 1] = (cov_i, toks_i)
 
     dp_best = dp[n]
-    if dp_best and dp_best[0] >= 4 and extra_vocab:
+    has_multi_affix_chain = bool(
+        not extra_vocab and dp_best and dp_best[0] >= 10 and len(dp_best[1]) >= 2
+    )
+    if dp_best and dp_best[0] >= 4 and (extra_vocab or has_multi_affix_chain):
         matched = dp_best[1]
-        if matched and any(m in (extra_vocab or []) for m in matched):
+        if matched and (has_multi_affix_chain or any(m in (extra_vocab or []) for m in matched)):
             rebuilt: list[str] = []
             cursor = 0
             valid_affix_split = True
@@ -210,10 +213,13 @@ def segment_compound_word(word: str, extra_vocab: list[str] | None = None) -> li
                 if idx > cursor:
                     gap = bounded[cursor:idx]
                     gap_toks, gap_core, gap_peeled = _peel_affix_boundaries(gap)
-                    if gap_core and gap_core not in COMPOUND_AFFIX_VOCAB and not gap_peeled:
+                    # Allow a single leading proper-noun prefix (e.g., 'aadarana' before 'thehomefororphanedneedy')
+                    # when DP matched >= 2 known compound words covering >= 10 characters.
+                    allow_leading_name = bool(has_multi_affix_chain and cursor == 0 and len(gap) >= 3)
+                    if gap_core and gap_core not in COMPOUND_AFFIX_VOCAB and not gap_peeled and not allow_leading_name:
                         valid_affix_split = False
                         break
-                    rebuilt.extend(gap_toks or [gap])
+                    rebuilt.extend(gap_toks if (gap_toks and gap_peeled) else [gap])
                 rebuilt.append(tok)
                 cursor = idx + len(tok)
             if valid_affix_split and cursor < n:
@@ -225,7 +231,7 @@ def segment_compound_word(word: str, extra_vocab: list[str] | None = None) -> li
                     if not (len(tail_core) <= 3 and dp_best[0] >= 10):
                         valid_affix_split = False
                 if valid_affix_split:
-                    rebuilt.extend(tail_toks or [tail])
+                    rebuilt.extend(tail_toks if (tail_toks and tail_peeled) else [tail])
             if valid_affix_split:
                 return [t for t in rebuilt if t]
 
