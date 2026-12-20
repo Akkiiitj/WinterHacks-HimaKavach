@@ -75,7 +75,7 @@ export default function App() {
               <div>
                 <div className="flex flex-wrap items-center gap-2 mb-0.5">
                   <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#1d4d3e]">
-                    WinterGuard
+                    HimaKavach
                   </h1>
                   <span className="inline-flex items-center rounded-full bg-[#e8f1fb] px-2.5 py-0.5 text-[11px] font-semibold text-[#1d4d3e]">
                     ✦ Winter &amp; New Year Giving • 2026–27
@@ -132,7 +132,7 @@ export default function App() {
       </main>
 
       <footer className="mx-auto w-full max-w-5xl px-4 sm:px-6 pb-8 pt-2 text-center text-xs text-[#635C52]">
-        WinterGuard UPI verification • Automated checks help spot mismatches, and never replace checking the recipient name inside your payment app.
+        HimaKavach UPI verification • Automated checks help spot mismatches, and never replace checking the recipient name inside your payment app.
       </footer>
     </div>
   );
