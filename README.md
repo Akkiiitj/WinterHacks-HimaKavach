@@ -1,8 +1,8 @@
-# WinterGuard UPI (V1.1)
+# HimaKavach UPI (V1.1)
 
 Evidence-graph verification engine for Indian winter and festive donation appeals.
 
-WinterGuard takes a donation QR image or `upi://pay?...` link (plus optional campaign URL and user-observed UPI app screen text) and builds a provenance-backed **Evidence Graph** separating **Observed Risk (`R`)** from **Evidence Coverage (`Cov`)**.
+HimaKavach takes a donation QR image or `upi://pay?...` link (plus optional campaign URL and user-observed UPI app screen text) and builds a provenance-backed **Evidence Graph** separating **Observed Risk (`R`)** from **Evidence Coverage (`Cov`)**.
 
 ---
 
@@ -29,13 +29,13 @@ WinterGuard takes a donation QR image or `upi://pay?...` link (plus optional cam
    - Weights: Public Entity Linkage (`0.15`), PSP Bank-KYC (`0.10`, unavailable in V1 → max NGO Cov = `0.90`), Governance (`0.20`), Payment Consistency (`0.20`), Web/Domain (`0.15`), Campaign Proof (`0.10`), Adverse Media (`0.10`).
    - Coverage excludes `not_applicable` signals (`Cov = assessed_weight / applicable_weight`) and requires independent non-self-published corroboration for full `campaign_proof` credit. See [docs/OUTLIERS_AND_CACHING.md](docs/OUTLIERS_AND_CACHING.md).
    - Hard Rules: `HR-1` (Verified Domain VPA Contradiction → High Risk), `HR-2` (`Cov < 0.40` → Insufficient Evidence Gate), `HR-3` (Unlinked Personal VPA → Caution).
-6. **Persistence, Caching & Grounded Explainer (`repositories/` + `services/cache_manager.py` + `services/explanation_service.py` + `explanation_validator.py`)** — Saves `InvestigationReport` and `evidence_cache` to SQLite (local) or DynamoDB (AWS), invokes Bedrock Claude with Pydantic + semantic citation validation, and falls back deterministically if validation fails.
+6. **Persistence, Caching & Grounded Explainer (`repositories/` + `services/cache_manager.py` + `services/explanation_service.py` + `explanation_validator.py`)** — Saves `InvestigationReport` and `evidence_cache` to SQLite (local) or DynamoDB (AWS), invokes Bedrock Claude(not enabled currently) with Pydantic + semantic citation validation, and falls back deterministically if validation fails.
 
 ---
 
 ## Project Structure
 ```text
-winterguard-upi/
+HimaKavach-upi/
 ├── .env.example
 ├── docker-compose.yml
 ├── README.md
@@ -98,31 +98,19 @@ cd backend
 
 The codebase switches from local mode (`SQLite` + deterministic explanation fallback) to AWS mode purely via environment variables—no code edits required:
 
-### 1. Amazon DynamoDB
-- Create table: **`winterguard_investigations`**
-- Partition key: **`investigation_id`** (`String`)
-- Billing mode: On-demand (`PAY_PER_REQUEST`)
-
-### 2. AWS App Runner (`backend/Dockerfile`)
+### 1. AWS App Runner (`backend/Dockerfile`)
 - Deploy `backend/` using `backend/Dockerfile` (exposes port `8000`).
 - Set environment variables:
   ```env
   APP_ENV=prod
   STORAGE_BACKEND=dynamodb
-  DYNAMODB_TABLE_NAME=winterguard_investigations
+  DYNAMODB_TABLE_NAME=HimaKavach_investigations
   AWS_REGION=ap-south-1
   TAVILY_API_KEY=<your-tavily-key>
-  ENABLE_BEDROCK_EXPLAINER=true
   ENABLE_LLM_QUERY_PLANNER=false
-  BEDROCK_MODEL_ID=anthropic.claude-3-5-haiku-20241022-v1:0
   MAX_FETCH_BYTES=2097152
   CORS_ORIGINS=https://<your-amplify-domain>
   ```
-- **IAM Instance Role (Least Privilege):**
-  - DynamoDB: `dynamodb:PutItem`, `dynamodb:GetItem`, `dynamodb:DescribeTable` on the `winterguard_investigations` table ARN.
-  - Bedrock: `bedrock:InvokeModel` on the configured model ARN (note: if AWS credits don't cover Anthropic Marketplace billing, set `BEDROCK_MODEL_ID` to an enabled AWS-native Bedrock model such as `amazon.nova-lite-v1:0`—`bedrock_claude_provider.py` uses the unified Bedrock `converse` API).
-  - CloudWatch Logs: App Runner default logging captures structured JSON telemetry (`collector_latencies_ms`, `collector_statuses`, `risk_band`, `coverage_score`).
-
 ### 3. AWS Amplify (`frontend/`)
 - Connect `frontend/` (build command: `npm run build`, output directory: `dist`).
 - Set build environment variable:
